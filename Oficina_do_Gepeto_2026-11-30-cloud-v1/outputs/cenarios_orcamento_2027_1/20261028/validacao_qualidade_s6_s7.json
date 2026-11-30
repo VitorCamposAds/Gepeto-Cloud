@@ -1,0 +1,27 @@
+{
+  "status": "ok",
+  "checks": [
+    {
+      "scenario": "S6_1",
+      "source_rows_preserved": 8124,
+      "contact_load_preserved_for_non_migrants": true,
+      "no_new_local_class": true,
+      "saving": 169.5
+    },
+    {
+      "scenario": "S6_2",
+      "source_rows_preserved": 8124,
+      "contact_load_preserved_for_non_migrants": true,
+      "no_new_local_class": true,
+      "saving": 265.5
+    },
+    {
+      "scenario": "S7",
+      "source_rows_preserved": 8124,
+      "contact_load_preserved_for_non_migrants": true,
+      "no_new_local_class": true,
+      "saving": 352.5
+    }
+  ],
+  "nps": "Não estimado; salvaguardas operacionais verificadas, sem promessa de efeito causal em NPS."
+}

@@ -1,0 +1,49 @@
+{
+  "status": "ok",
+  "source": "20261028_192931_CatalogoOferta.csv.zip",
+  "base": 12143.5,
+  "scenarios": 8,
+  "reconciliations": "geral = soma por unidade = soma por componente; deltas = movimentos; custos de migração separados",
+  "results": [
+    {
+      "scenario": "S1",
+      "after": 12116.5,
+      "saving": 27.0
+    },
+    {
+      "scenario": "S2",
+      "after": 12095.5,
+      "saving": 48.0
+    },
+    {
+      "scenario": "S3",
+      "after": 12113.5,
+      "saving": 30.0
+    },
+    {
+      "scenario": "S4",
+      "after": 12134.5,
+      "saving": 9.0
+    },
+    {
+      "scenario": "S5",
+      "after": 11290.5,
+      "saving": 853.0
+    },
+    {
+      "scenario": "S6_1",
+      "after": 11974.0,
+      "saving": 169.5
+    },
+    {
+      "scenario": "S6_2",
+      "after": 11878.0,
+      "saving": 265.5
+    },
+    {
+      "scenario": "S7",
+      "after": 11791.0,
+      "saving": 352.5
+    }
+  ]
+}

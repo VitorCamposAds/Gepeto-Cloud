@@ -1,0 +1,18 @@
+services:
+  gepeto:
+    build:
+      context: ..
+      dockerfile: gepeto-cloud/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${GEPETO_PORT:-8080}:8080"
+    environment:
+      APP_VERSION: "2026-11-30-cloud-v1"
+      APP_USERNAME: "${APP_USERNAME:-}"
+      APP_PASSWORD: "${APP_PASSWORD:-}"
+      APP_USERS_JSON: "${APP_USERS_JSON:-}"
+    volumes:
+      - gepeto_data:/app/data
+
+volumes:
+  gepeto_data:

@@ -1,4 +1,4 @@
-(function(){
+﻿(function(){
 'use strict';
 
 const DAY_ORDER={SEG:1,TER:2,QUA:3,QUI:4,SEX:5,SAB:6,DOM:7};
@@ -82,6 +82,8 @@ function createController(options){
   let cloudMessage='';
   let lastCloudSync=0;
   let presenceDebounce=null;
+  let localActivityAt=0;
+  let lastMirroredSignature='';
 
   const elements={
     panel:document.getElementById('scenario4LiveAllocation'),
@@ -99,6 +101,102 @@ function createController(options){
     mode:document.getElementById('scenario4LiveMode'),
     audit:document.getElementById('scenario4LiveAudit'),
   };
+
+  function markLocalActivity(){
+    localActivityAt=Date.now();
+  }
+
+  function hasRecentLocalDraft(){
+    if(Date.now()-localActivityAt<6000)return true;
+    const activeEl=document.activeElement;
+    if(activeEl&&(activeEl===elements.slot||activeEl===elements.professor||activeEl===elements.responsible||activeEl===elements.reason))return true;
+    return Boolean(clean(elements.slot?.value)||clean(elements.professor?.value));
+  }
+
+  function currentActiveView(){
+    const activeNav=document.querySelector('.nav button.active');
+    if(activeNav?.dataset?.view)return clean(activeNav.dataset.view);
+    const activeView=document.querySelector('.view.active');
+    return clean(activeView?.id||'');
+  }
+
+  function currentBiPage(){
+    const activeTab=document.querySelector('.bi-page-tab.active');
+    if(activeTab?.dataset?.biPage!=null)return clean(activeTab.dataset.biPage);
+    return '';
+  }
+
+  function mirrorRemoteActivity(){
+    if(!cloudEnabled)return;
+    const others=presenceSessions.filter(item=>item.sessionId!==sessionId);
+    if(!others.length)return;
+    const activeLeader=others[0];
+    if(!activeLeader)return;
+
+    const sig=[
+      activeLeader.sessionId,
+      activeLeader.updatedAt||'',
+      activeLeader.activeView||'',
+      activeLeader.biPage||'',
+      activeLeader.scenarioSelect||'',
+      activeLeader.campusFilter||'',
+      activeLeader.statusFilter||'',
+      activeLeader.searchQuery||'',
+      activeLeader.draftSlotLabel||'',
+      activeLeader.draftProfessorLabel||''
+    ].join('|');
+    if(sig===lastMirroredSignature)return;
+    lastMirroredSignature=sig;
+
+    let uiChanged=false;
+
+    if(clean(activeLeader.activeView)&&currentActiveView()!==clean(activeLeader.activeView)){
+      const navBtn=document.querySelector('.nav button[data-view="'+activeLeader.activeView.replace(/"/g,'')+'"]');
+      if(navBtn){navBtn.click();uiChanged=true;}
+    }
+
+    if(clean(activeLeader.biPage)&&currentBiPage()!==clean(activeLeader.biPage)){
+      const biTab=document.querySelector('.bi-page-tab[data-bi-page="'+activeLeader.biPage.replace(/"/g,'')+'"]');
+      if(biTab){biTab.click();uiChanged=true;}
+    }
+
+    const scenarioEl=document.getElementById('allocationScenario');
+    if(scenarioEl&&clean(activeLeader.scenarioSelect)&&scenarioEl.value!==clean(activeLeader.scenarioSelect)){
+      scenarioEl.value=clean(activeLeader.scenarioSelect);
+      scenarioEl.dispatchEvent(new Event('change',{bubbles:true}));
+      uiChanged=true;
+    }
+
+    const campusEl=document.getElementById('scenarioAllocationCampus');
+    const statusEl=document.getElementById('scenarioAllocationStatus');
+    const searchEl=document.getElementById('scenarioAllocationSearch');
+
+    if(campusEl&&campusEl.value!==clean(activeLeader.campusFilter)){
+      const targetVal=clean(activeLeader.campusFilter);
+      const opt=!targetVal?campusEl.options[0]:[...campusEl.options].find(o=>normalize(o.value)===normalize(targetVal));
+      if(opt){campusEl.value=opt.value;uiChanged=true;}
+    }
+    if(statusEl&&statusEl.value!==clean(activeLeader.statusFilter)){
+      statusEl.value=clean(activeLeader.statusFilter);
+      uiChanged=true;
+    }
+    if(searchEl&&searchEl.value!==clean(activeLeader.searchQuery)&&document.activeElement!==searchEl){
+      searchEl.value=clean(activeLeader.searchQuery);
+      uiChanged=true;
+    }
+
+    if(!hasRecentLocalDraft()){
+      if(elements.slot&&elements.slot.value!==clean(activeLeader.draftSlotLabel)){
+        elements.slot.value=clean(activeLeader.draftSlotLabel);
+      }
+      if(elements.professor&&elements.professor.value!==clean(activeLeader.draftProfessorLabel)){
+        elements.professor.value=clean(activeLeader.draftProfessorLabel);
+      }
+      renderValidation();
+    }
+
+    if(uiChanged)repaint();
+  }
 
   function ensurePresenceBox(){
     if(!elements.panel)return null;
@@ -124,19 +222,20 @@ function createController(options){
     const others=presenceSessions.filter(item=>item.sessionId!==sessionId);
     const totalOnline=Math.max(1,presenceSessions.length);
     if(!others.length){
-      box.innerHTML='<b>Atividade ao vivo ('+totalOnline+' navegador conectado):</b> Apenas você está nesta tela agora. Assim que outro coordenador entrar ou selecionar uma turma/professor, a simulação dele aparecerá aqui automaticamente.';
+      box.innerHTML='<b>Tela compartilhada ao vivo ('+totalOnline+' navegador conectado):</b> Apenas você está nesta tela agora. Quando outro usuário abrir o sistema, mudar de página ou escolher um professor/filtro, esta tela acompanha.';
       return;
     }
     const items=others.map(item=>{
-      const actor=escapeHtml(item.actor||'Coordenador online');
+      const actor=escapeHtml(item.actor||'Usuário online');
       const scopeParts=[];
+      if(item.activeView)scopeParts.push('Tela: <b>'+escapeHtml(item.activeView)+'</b>');
       if(item.campusFilter)scopeParts.push('Unidade: <b>'+escapeHtml(item.campusFilter)+'</b>');
       if(item.statusFilter)scopeParts.push('Situação: <b>'+escapeHtml(item.statusFilter)+'</b>');
       if(item.searchQuery)scopeParts.push('Busca: <b>"'+escapeHtml(item.searchQuery)+'"</b>');
-      let draftHtml='navegando na tabela';
+      let draftHtml='navegando na tela';
       if(item.draftSlotLabel||item.draftProfessorLabel){
         const badgeColor=item.draftValidationStatus==='bad'?'#b91c1c':item.draftValidationStatus==='warn'?'#b45309':'#15803d';
-        draftHtml='simulando '+(item.draftSlotLabel?'turma <b>'+escapeHtml(item.draftSlotLabel)+'</b>':'')+(item.draftProfessorLabel?' → professor <b>'+escapeHtml(item.draftProfessorLabel)+'</b>':'');
+        draftHtml='escolhendo '+(item.draftSlotLabel?'turma <b>'+escapeHtml(item.draftSlotLabel)+'</b>':'')+(item.draftProfessorLabel?' → professor <b>'+escapeHtml(item.draftProfessorLabel)+'</b>':'');
         if(item.draftValidationSummary){
           draftHtml+=' <span style="display:inline-block;margin-left:4px;padding:1px 7px;border-radius:999px;background:#fff;border:1px solid '+badgeColor+';color:'+badgeColor+';font-weight:700;font-size:11px;">'+escapeHtml(item.draftValidationSummary)+'</span>';
         }
@@ -144,7 +243,7 @@ function createController(options){
       const scopeText=scopeParts.length?' ('+scopeParts.join(' · ')+')':'';
       return '<li style="margin:4px 0;"><b>'+actor+'</b>'+scopeText+': '+draftHtml+'</li>';
     }).join('');
-    box.innerHTML='<b>Atividade ao vivo ('+totalOnline+' navegador(es) conectado(s)):</b><ul style="margin:6px 0 0 18px;padding:0;">'+items+'</ul>';
+    box.innerHTML='<b>Tela compartilhada ao vivo ('+totalOnline+' navegador(es) conectado(s)):</b><ul style="margin:6px 0 0 18px;padding:0;">'+items+'</ul>';
   }
 
   function buildPresencePayload(){
@@ -159,7 +258,10 @@ function createController(options){
     return {
       sessionId,
       scenarioVersion:scenario.meta.version,
-      actor:clean(elements.responsible?.value)||'Coordenador online',
+      actor:clean(elements.responsible?.value)||'Usuário online',
+      activeView:currentActiveView(),
+      biPage:currentBiPage(),
+      scenarioSelect:clean(document.getElementById('allocationScenario')?.value),
       campusFilter:clean(document.getElementById('scenarioAllocationCampus')?.value),
       statusFilter:clean(document.getElementById('scenarioAllocationStatus')?.value),
       searchQuery:clean(document.getElementById('scenarioAllocationSearch')?.value),
@@ -171,20 +273,22 @@ function createController(options){
   }
 
   async function pushPresence(){
-    if(!cloudEnabled||currentScenario!==scenario)return;
+    if(!cloudEnabled)return;
     try{
       const payload=await apiRequest('/scenario4/presence',{method:'POST',body:JSON.stringify(buildPresencePayload())});
       if(Array.isArray(payload?.presence)){
         presenceSessions=payload.presence;
         renderPresence();
+        mirrorRemoteActivity();
       }
     }catch(_){}
   }
 
   function schedulePresencePush(){
-    if(!cloudEnabled||currentScenario!==scenario)return;
+    if(!cloudEnabled)return;
+    markLocalActivity();
     clearTimeout(presenceDebounce);
-    presenceDebounce=setTimeout(()=>pushPresence(),250);
+    presenceDebounce=setTimeout(()=>pushPresence(),200);
   }
 
   function restoreBaseline(){
@@ -232,6 +336,7 @@ function createController(options){
     lastCloudSync=Date.now();
     replayEvents(payload?.events||[]);
     renderPresence();
+    mirrorRemoteActivity();
     if(shouldRepaint)repaint();
   }
 
@@ -535,13 +640,18 @@ function createController(options){
     for(const element of [elements.slot,elements.professor,elements.responsible,elements.reason]){
       if(element)element.addEventListener('input',()=>{renderValidation();schedulePresencePush()});
     }
-    for(const filterId of ['scenarioAllocationCampus','scenarioAllocationStatus','scenarioAllocationSearch']){
+    for(const filterId of ['allocationScenario','scenarioAllocationCampus','scenarioAllocationStatus','scenarioAllocationSearch']){
       const el=document.getElementById(filterId);
       if(el){
         el.addEventListener('change',schedulePresencePush);
         el.addEventListener('input',schedulePresencePush);
       }
     }
+    document.addEventListener('click',event=>{
+      if(event.target.closest('.nav button[data-view], .bi-page-tab[data-bi-page], [data-bi-quick]')){
+        setTimeout(()=>schedulePresencePush(),50);
+      }
+    });
     elements.apply?.addEventListener('click',applyCurrent);
     elements.undo?.addEventListener('click',async()=>{if(!events.length)return;if(cloudEnabled){await sendCloudCommand('UNDO');return}events.pop();writeStorage();location.reload()});
     elements.reset?.addEventListener('click',async()=>{if(!events.length)return;const question=cloudEnabled?'Reiniciar todas as alterações manuais ativas do cenário 4 para todos os usuários? O histórico de auditoria será preservado.':'Descartar todas as indicações manuais salvas neste navegador para o cenário 4?';if(!confirm(question))return;if(cloudEnabled){await sendCloudCommand('RESET');return}try{localStorage.removeItem(storageKey)}catch(_){}location.reload()});
@@ -552,8 +662,8 @@ function createController(options){
   function activate(selectedScenario,onChange){
     currentScenario=selectedScenario;repaint=onChange||repaint;
     if(elements.panel)elements.panel.hidden=selectedScenario!==scenario;
-    renderAudit();renderValidation();renderPresence();
-    if(cloudEnabled&&selectedScenario===scenario){
+    renderAudit();renderValidation();renderPresence();mirrorRemoteActivity();
+    if(cloudEnabled){
       schedulePresencePush();
       if(Date.now()-lastCloudSync>number(cloudConfig.syncIntervalMs||3000))syncFromCloud(true);
     }
@@ -584,7 +694,7 @@ function createController(options){
   readStorage();
   for(const event of events)applyEvent(event);
   recompute();refreshOptions();bind();renderAudit();renderValidation();renderPresence();
-  if(cloudEnabled){syncFromCloud(true);setInterval(()=>{if(currentScenario===scenario)syncFromCloud(true)},Math.max(3000,number(cloudConfig.syncIntervalMs||3000)))}
+  if(cloudEnabled){syncFromCloud(true);setInterval(()=>syncFromCloud(true),Math.max(3000,number(cloudConfig.syncIntervalMs||3000)))}
 
   return {scenario,activate,canEdit,actionButton,selectSlot,exportScenario,recompute,getEvents:()=>events.slice()};
 }

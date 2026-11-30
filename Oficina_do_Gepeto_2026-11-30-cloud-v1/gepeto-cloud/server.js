@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -17,13 +17,13 @@ const DB_PATH = path.resolve(process.env.DB_PATH || path.join(DATA_DIR, 'gepeto.
 const APP_USERNAME = process.env.APP_USERNAME || '';
 const APP_PASSWORD = process.env.APP_PASSWORD || '';
 let APP_USERS = {};
-try { APP_USERS = JSON.parse(process.env.APP_USERS_JSON || '{}'); } catch (_) { throw new Error('APP_USERS_JSON nÃ£o contÃ©m um objeto JSON vÃ¡lido.'); }
+try { APP_USERS = JSON.parse(process.env.APP_USERS_JSON || '{}'); } catch (_) { throw new Error('APP_USERS_JSON não contém um objeto JSON válido.'); }
 if (APP_USERNAME && APP_PASSWORD) APP_USERS[APP_USERNAME] = APP_PASSWORD;
 const MAX_BODY_BYTES = 1024 * 1024;
 const PRESENCE_TTL_MS = 20_000;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
-if (!fs.existsSync(STATIC_DIR)) throw new Error(`DiretÃ³rio da aplicaÃ§Ã£o nÃ£o localizado: ${STATIC_DIR}`);
+if (!fs.existsSync(STATIC_DIR)) throw new Error(`Diretório da aplicação não localizado: ${STATIC_DIR}`);
 
 const db = new DatabaseSync(DB_PATH);
 db.exec(`
@@ -87,17 +87,11 @@ function updatePresence(input, authenticatedUser) {
   const scenarioVersion = normalizeScenarioVersion(input.scenarioVersion);
   const now = Date.now();
   const actor = String(input.actor || authenticatedUser || 'Usuário online').trim().slice(0, 120);
-  const previous = liveSessions.get(sessionId) || {};
-  const hasAction = Boolean(String(input.actionType || '').trim());
-
   liveSessions.set(sessionId, {
     sessionId,
     scenarioVersion,
     actor,
     authenticatedUser: authenticatedUser || '',
-    activeView: input.activeView !== undefined ? String(input.activeView || '').trim().slice(0, 80) : String(previous.activeView || ''),
-    biPage: input.biPage !== undefined ? String(input.biPage || '').trim().slice(0, 40) : String(previous.biPage || ''),
-    scenarioSelect: input.scenarioSelect !== undefined ? String(input.scenarioSelect || '').trim().slice(0, 80) : String(previous.scenarioSelect || ''),
     campusFilter: String(input.campusFilter || '').trim().slice(0, 120),
     statusFilter: String(input.statusFilter || '').trim().slice(0, 80),
     searchQuery: String(input.searchQuery || '').trim().slice(0, 120),
@@ -105,10 +99,6 @@ function updatePresence(input, authenticatedUser) {
     draftProfessorLabel: String(input.draftProfessorLabel || '').trim().slice(0, 160),
     draftValidationStatus: String(input.draftValidationStatus || '').trim().slice(0, 60),
     draftValidationSummary: String(input.draftValidationSummary || '').trim().slice(0, 260),
-    actionType: hasAction ? String(input.actionType || '').trim().slice(0, 40) : String(previous.actionType || ''),
-    actionSelector: hasAction ? String(input.actionSelector || '').trim().slice(0, 240) : String(previous.actionSelector || ''),
-    actionValue: hasAction ? String(input.actionValue ?? '').slice(0, 300) : String(previous.actionValue ?? ''),
-    actionAt: hasAction ? Number(input.actionAt || now) : Number(previous.actionAt || 0),
     updatedAtMs: now,
     updatedAt: new Date(now).toISOString(),
   });
@@ -123,9 +113,6 @@ function listPresence(scenarioVersion) {
     sessions.push({
       sessionId: entry.sessionId,
       actor: entry.actor,
-      activeView: entry.activeView || '',
-      biPage: entry.biPage || '',
-      scenarioSelect: entry.scenarioSelect || '',
       campusFilter: entry.campusFilter,
       statusFilter: entry.statusFilter,
       searchQuery: entry.searchQuery,
@@ -133,10 +120,6 @@ function listPresence(scenarioVersion) {
       draftProfessorLabel: entry.draftProfessorLabel,
       draftValidationStatus: entry.draftValidationStatus,
       draftValidationSummary: entry.draftValidationSummary,
-      actionType: entry.actionType || '',
-      actionSelector: entry.actionSelector || '',
-      actionValue: entry.actionValue || '',
-      actionAt: entry.actionAt || 0,
       updatedAt: entry.updatedAt,
     });
   }
@@ -181,7 +164,7 @@ function readJson(request) {
     request.on('data', chunk => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(Object.assign(new Error('Corpo da requisiÃ§Ã£o excede 1 MB.'), { statusCode: 413 }));
+        reject(Object.assign(new Error('Corpo da requisição excede 1 MB.'), { statusCode: 413 }));
         request.destroy();
         return;
       }
@@ -189,7 +172,7 @@ function readJson(request) {
     });
     request.on('end', () => {
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
-      catch (_) { reject(Object.assign(new Error('JSON invÃ¡lido.'), { statusCode: 400 })); }
+      catch (_) { reject(Object.assign(new Error('JSON inválido.'), { statusCode: 400 })); }
     });
     request.on('error', reject);
   });
@@ -197,7 +180,7 @@ function readJson(request) {
 
 function normalizeScenarioVersion(value) {
   const result = String(value || '').trim();
-  if (!result || result.length > 180) throw Object.assign(new Error('VersÃ£o do cenÃ¡rio ausente ou invÃ¡lida.'), { statusCode: 400 });
+  if (!result || result.length > 180) throw Object.assign(new Error('Versão do cenário ausente ou inválida.'), { statusCode: 400 });
   return result;
 }
 
@@ -231,29 +214,29 @@ function loadState(scenarioVersion) {
     events,
     audit: audit.slice(-100).reverse(),
     presence: listPresence(scenarioVersion),
-    persistence: 'SQLite central com histÃ³rico append-only',
+    persistence: 'SQLite central com histórico append-only',
   };
 }
 
 function validateManualEvent(event) {
-  if (!event || typeof event !== 'object') throw Object.assign(new Error('Evento de alteraÃ§Ã£o ausente.'), { statusCode: 400 });
+  if (!event || typeof event !== 'object') throw Object.assign(new Error('Evento de alteração ausente.'), { statusCode: 400 });
   const required = ['id', 'slotId', 'registration', 'professor', 'responsible', 'reason', 'timestamp'];
-  for (const field of required) if (!String(event[field] || '').trim()) throw Object.assign(new Error(`Campo obrigatÃ³rio ausente no evento: ${field}.`), { statusCode: 400 });
-  if (!['assign', 'replace'].includes(event.operation)) throw Object.assign(new Error('Tipo de alteraÃ§Ã£o invÃ¡lido.'), { statusCode: 400 });
-  if (event.operation === 'replace' && !String(event.previousRegistration || '').trim()) throw Object.assign(new Error('A substituiÃ§Ã£o nÃ£o informa a matrÃ­cula anterior.'), { statusCode: 400 });
-  if (JSON.stringify(event).length > 200_000) throw Object.assign(new Error('Evento de alteraÃ§Ã£o excede o tamanho permitido.'), { statusCode: 413 });
+  for (const field of required) if (!String(event[field] || '').trim()) throw Object.assign(new Error(`Campo obrigatório ausente no evento: ${field}.`), { statusCode: 400 });
+  if (!['assign', 'replace'].includes(event.operation)) throw Object.assign(new Error('Tipo de alteração inválido.'), { statusCode: 400 });
+  if (event.operation === 'replace' && !String(event.previousRegistration || '').trim()) throw Object.assign(new Error('A substituição não informa a matrícula anterior.'), { statusCode: 400 });
+  if (JSON.stringify(event).length > 200_000) throw Object.assign(new Error('Evento de alteração excede o tamanho permitido.'), { statusCode: 413 });
 }
 
 function executeCommand(input, authenticatedUser) {
   const scenarioVersion = normalizeScenarioVersion(input.scenarioVersion);
   const command = String(input.command || '').toUpperCase();
-  if (!['APPLY', 'UNDO', 'RESET'].includes(command)) throw Object.assign(new Error('Comando invÃ¡lido.'), { statusCode: 400 });
+  if (!['APPLY', 'UNDO', 'RESET'].includes(command)) throw Object.assign(new Error('Comando inválido.'), { statusCode: 400 });
   const expectedRevision = Number(input.expectedRevision);
-  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) throw Object.assign(new Error('RevisÃ£o esperada invÃ¡lida.'), { statusCode: 400 });
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) throw Object.assign(new Error('Revisão esperada inválida.'), { statusCode: 400 });
   const event = command === 'APPLY' ? input.event : null;
   if (event) validateManualEvent(event);
   const actor = String(input.actor || event?.responsible || authenticatedUser || '').trim();
-  if (!actor) throw Object.assign(new Error('ResponsÃ¡vel pela alteraÃ§Ã£o nÃ£o informado.'), { statusCode: 400 });
+  if (!actor) throw Object.assign(new Error('Responsável pela alteração não informado.'), { statusCode: 400 });
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -270,14 +253,14 @@ function executeCommand(input, authenticatedUser) {
       return {
         statusCode: 409,
         payload: {
-          error: 'A versÃ£o foi alterada por outra pessoa. Os dados mais recentes foram carregados; revise a escolha antes de confirmar novamente.',
+          error: 'A versão foi alterada por outra pessoa. Os dados mais recentes foram carregados; revise a escolha antes de confirmar novamente.',
           conflict: true,
           state: loadState(scenarioVersion),
         },
       };
     }
     const currentState = loadState(scenarioVersion);
-    if (command === 'UNDO' && !currentState.events.length) throw Object.assign(new Error('NÃ£o hÃ¡ alteraÃ§Ã£o ativa para desfazer.'), { statusCode: 409 });
+    if (command === 'UNDO' && !currentState.events.length) throw Object.assign(new Error('Não há alteração ativa para desfazer.'), { statusCode: 409 });
     const nextRevision = currentRevision + 1;
     insertCommand.run(
       scenarioVersion,
@@ -311,14 +294,14 @@ function serveConfig(response) {
 function serveStatic(request, response, pathname) {
   let relativePath;
   try { relativePath = decodeURIComponent(pathname === '/' ? 'index.html' : pathname.slice(1)); }
-  catch (_) { sendJson(response, 400, { error: 'Caminho invÃ¡lido.' }); return; }
+  catch (_) { sendJson(response, 400, { error: 'Caminho inválido.' }); return; }
   const isOutput=relativePath==='outputs'||relativePath.startsWith('outputs/');
   const root=isOutput?OUTPUTS_DIR:STATIC_DIR;
   if(isOutput)relativePath=relativePath.replace(/^outputs\/?/,'');
   let filePath = path.resolve(root, relativePath||'.');
   if (filePath !== root && !filePath.startsWith(root + path.sep)) { sendJson(response, 403, { error: 'Acesso negado.' }); return; }
   if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) filePath = path.join(filePath, 'index.html');
-  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) { sendJson(response, 404, { error: 'Arquivo nÃ£o localizado.' }); return; }
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) { sendJson(response, 404, { error: 'Arquivo não localizado.' }); return; }
 
   const stat = fs.statSync(filePath);
   const etag = `W/\"${stat.size}-${Math.floor(stat.mtimeMs)}\"`;
@@ -353,7 +336,7 @@ const server = http.createServer(async (request, response) => {
     const auth = authenticate(request);
     if (!auth.allowed) {
       response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Oficina do Gepeto"', 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end('AutenticaÃ§Ã£o necessÃ¡ria.');
+      response.end('Autenticação necessária.');
       return;
     }
     if (url.pathname === '/config.js') { serveConfig(response); return; }
@@ -376,12 +359,12 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, 200, { scenarioVersion: state.scenarioVersion, revision: state.revision, audit: state.audit });
       return;
     }
-    if (url.pathname.startsWith('/api/')) { sendJson(response, 404, { error: 'Rota da API nÃ£o localizada.' }); return; }
-    if (!['GET', 'HEAD'].includes(request.method || '')) { sendJson(response, 405, { error: 'MÃ©todo nÃ£o permitido.' }); return; }
+    if (url.pathname.startsWith('/api/')) { sendJson(response, 404, { error: 'Rota da API não localizada.' }); return; }
+    if (!['GET', 'HEAD'].includes(request.method || '')) { sendJson(response, 405, { error: 'Método não permitido.' }); return; }
     serveStatic(request, response, url.pathname);
   } catch (error) {
     console.error(JSON.stringify({ level: 'error', message: error.message, stack: error.stack }));
-    sendJson(response, error.statusCode || 500, { error: error.statusCode ? error.message : 'Erro interno da aplicaÃ§Ã£o.' });
+    sendJson(response, error.statusCode || 500, { error: error.statusCode ? error.message : 'Erro interno da aplicação.' });
   }
 });
 
@@ -393,7 +376,7 @@ server.listen(PORT, HOST, () => {
 });
 
 function shutdown(signal) {
-  console.log(JSON.stringify({ level: 'info', message: 'Encerrando aplicaÃ§Ã£o', signal }));
+  console.log(JSON.stringify({ level: 'info', message: 'Encerrando aplicação', signal }));
   server.close(() => { db.close(); process.exit(0); });
   setTimeout(() => process.exit(1), 10_000).unref();
 }

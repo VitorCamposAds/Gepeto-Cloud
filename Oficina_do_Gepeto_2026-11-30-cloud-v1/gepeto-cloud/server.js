@@ -9,7 +9,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
-const APP_VERSION = process.env.APP_VERSION || '2026-11-30-cloud-v1';
+const APP_VERSION = process.env.APP_VERSION || '2026-11-30-cloud-v2';
 const STATIC_DIR = path.resolve(process.env.STATIC_DIR || path.join(__dirname, '..', 'alado-web'));
 const OUTPUTS_DIR = path.resolve(process.env.OUTPUTS_DIR || path.join(__dirname, '..', 'outputs'));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -20,6 +20,7 @@ let APP_USERS = {};
 try { APP_USERS = JSON.parse(process.env.APP_USERS_JSON || '{}'); } catch (_) { throw new Error('APP_USERS_JSON não contém um objeto JSON válido.'); }
 if (APP_USERNAME && APP_PASSWORD) APP_USERS[APP_USERNAME] = APP_PASSWORD;
 const MAX_BODY_BYTES = 1024 * 1024;
+const PRESENCE_TTL_MS = 20_000;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(STATIC_DIR)) throw new Error(`Diretório da aplicação não localizado: ${STATIC_DIR}`);
@@ -69,6 +70,61 @@ const insertCommand = db.prepare(`
     (scenario_version, revision, command_type, event_id, event_json, actor, authenticated_user)
   VALUES (?, ?, ?, ?, ?, ?, ?)
 `);
+
+const liveSessions = new Map();
+
+function prunePresence() {
+  const cutoff = Date.now() - PRESENCE_TTL_MS;
+  for (const [sessionId, entry] of liveSessions.entries()) {
+    if (entry.updatedAtMs < cutoff) liveSessions.delete(sessionId);
+  }
+}
+
+function updatePresence(input, authenticatedUser) {
+  prunePresence();
+  const sessionId = String(input.sessionId || '').trim().slice(0, 100);
+  if (!sessionId) throw Object.assign(new Error('Identificador de sessão ausente.'), { statusCode: 400 });
+  const scenarioVersion = normalizeScenarioVersion(input.scenarioVersion);
+  const now = Date.now();
+  const actor = String(input.actor || authenticatedUser || 'Usuário online').trim().slice(0, 120);
+  liveSessions.set(sessionId, {
+    sessionId,
+    scenarioVersion,
+    actor,
+    authenticatedUser: authenticatedUser || '',
+    campusFilter: String(input.campusFilter || '').trim().slice(0, 120),
+    statusFilter: String(input.statusFilter || '').trim().slice(0, 80),
+    searchQuery: String(input.searchQuery || '').trim().slice(0, 120),
+    draftSlotLabel: String(input.draftSlotLabel || '').trim().slice(0, 240),
+    draftProfessorLabel: String(input.draftProfessorLabel || '').trim().slice(0, 160),
+    draftValidationStatus: String(input.draftValidationStatus || '').trim().slice(0, 60),
+    draftValidationSummary: String(input.draftValidationSummary || '').trim().slice(0, 260),
+    updatedAtMs: now,
+    updatedAt: new Date(now).toISOString(),
+  });
+  return listPresence(scenarioVersion);
+}
+
+function listPresence(scenarioVersion) {
+  prunePresence();
+  const sessions = [];
+  for (const entry of liveSessions.values()) {
+    if (entry.scenarioVersion !== scenarioVersion) continue;
+    sessions.push({
+      sessionId: entry.sessionId,
+      actor: entry.actor,
+      campusFilter: entry.campusFilter,
+      statusFilter: entry.statusFilter,
+      searchQuery: entry.searchQuery,
+      draftSlotLabel: entry.draftSlotLabel,
+      draftProfessorLabel: entry.draftProfessorLabel,
+      draftValidationStatus: entry.draftValidationStatus,
+      draftValidationSummary: entry.draftValidationSummary,
+      updatedAt: entry.updatedAt,
+    });
+  }
+  return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
 
 function safeEqual(left, right) {
   const a = Buffer.from(String(left));
@@ -157,6 +213,7 @@ function loadState(scenarioVersion) {
     revision: rows.length ? Number(rows[rows.length - 1].revision) : 0,
     events,
     audit: audit.slice(-100).reverse(),
+    presence: listPresence(scenarioVersion),
     persistence: 'SQLite central com histórico append-only',
   };
 }
@@ -229,7 +286,7 @@ const MIME = {
 };
 
 function serveConfig(response) {
-  const body = Buffer.from(`window.GEPETO_CLOUD_CONFIG=${JSON.stringify({ enabled: true, apiBase: '/api', syncIntervalMs: 15000, version: APP_VERSION })};\n`);
+  const body = Buffer.from(`window.GEPETO_CLOUD_CONFIG=${JSON.stringify({ enabled: true, apiBase: '/api', syncIntervalMs: 3000, version: APP_VERSION })};\n`);
   response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
   response.end(body);
 }
@@ -290,6 +347,11 @@ const server = http.createServer(async (request, response) => {
     if (url.pathname === '/api/scenario4/commands' && request.method === 'POST') {
       const result = executeCommand(await readJson(request), auth.username);
       sendJson(response, result.statusCode, result.payload);
+      return;
+    }
+    if (url.pathname === '/api/scenario4/presence' && request.method === 'POST') {
+      const sessions = updatePresence(await readJson(request), auth.username);
+      sendJson(response, 200, { presence: sessions });
       return;
     }
     if (url.pathname === '/api/scenario4/audit' && request.method === 'GET') {

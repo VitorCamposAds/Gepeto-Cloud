@@ -3,6 +3,7 @@
 
 const DAY_ORDER={SEG:1,TER:2,QUA:3,QUI:4,SEX:5,SAB:6,DOM:7};
 const STORAGE_PREFIX='oficina_gepeto_cenario4_indicacoes_manuais_v1';
+const SESSION_KEY='oficina_gepeto_live_session_id_v1';
 
 function clean(value){return String(value??'').trim()}
 function number(value){const result=Number(value);return Number.isFinite(result)?result:0}
@@ -18,6 +19,19 @@ function isDigital(row){return normalize(row?.modality).includes('DIGITAL')||nor
 function turns(row){return [...new Set((row?.turns||[]).map(value=>normalize(value)).filter(Boolean))]}
 function days(row){return [...new Set((row?.days||[]).map(value=>normalize(value)).filter(Boolean))]}
 function registrationsMatch(left,right){return clean(left).replace(/\D/g,'').replace(/^0+/,'')===clean(right).replace(/\D/g,'').replace(/^0+/,'')}
+
+function getSessionId(){
+  try{
+    let id=sessionStorage.getItem(SESSION_KEY);
+    if(!id){
+      id='SES-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+      sessionStorage.setItem(SESSION_KEY,id);
+    }
+    return id;
+  }catch(_){
+    return 'SES-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+  }
+}
 
 function downloadBlob(name,content,type){
   const blob=new Blob([content],{type});
@@ -36,6 +50,7 @@ function createController(options){
   const cloudConfig=window.GEPETO_CLOUD_CONFIG||{};
   const cloudEnabled=Boolean(cloudConfig.enabled&&cloudConfig.apiBase);
   const apiBase=clean(cloudConfig.apiBase).replace(/\/$/,'');
+  const sessionId=getSessionId();
   const baseline={assignments:clone(scenario.assignments||[]),teachers:clone(scenario.teachers||[]),summary:clone(scenario.summary||{})};
   const storageKey=STORAGE_PREFIX+'_'+normalize(scenario.meta.version||'sem_versao').replace(/[^A-Z0-9]+/g,'_');
   let teacherByRegistration=new Map((scenario.teachers||[]).map(row=>[clean(row.registration),row]));
@@ -55,6 +70,7 @@ function createController(options){
   }
 
   let events=[];
+  let presenceSessions=[];
   let currentScenario=scenario;
   let repaint=()=>{};
   let slotLabelToId=new Map();
@@ -65,6 +81,7 @@ function createController(options){
   let cloudBusy=false;
   let cloudMessage='';
   let lastCloudSync=0;
+  let presenceDebounce=null;
 
   const elements={
     panel:document.getElementById('scenario4LiveAllocation'),
@@ -82,6 +99,93 @@ function createController(options){
     mode:document.getElementById('scenario4LiveMode'),
     audit:document.getElementById('scenario4LiveAudit'),
   };
+
+  function ensurePresenceBox(){
+    if(!elements.panel)return null;
+    let box=document.getElementById('scenario4LivePresenceBox');
+    if(!box){
+      box=document.createElement('div');
+      box.id='scenario4LivePresenceBox';
+      box.style.cssText='margin:12px 0 0;padding:12px 14px;border-radius:10px;border:1px solid #bfd9cc;background:#f2faf6;font-size:12px;line-height:1.45;';
+      if(elements.validation)elements.validation.insertAdjacentElement('afterend',box);
+      else elements.panel.appendChild(box);
+    }
+    return box;
+  }
+
+  function renderPresence(){
+    const box=ensurePresenceBox();
+    if(!box)return;
+    if(!cloudEnabled){
+      box.style.display='none';
+      return;
+    }
+    box.style.display='block';
+    const others=presenceSessions.filter(item=>item.sessionId!==sessionId);
+    const totalOnline=Math.max(1,presenceSessions.length);
+    if(!others.length){
+      box.innerHTML='<b>Atividade ao vivo ('+totalOnline+' navegador conectado):</b> Apenas você está nesta tela agora. Assim que outro coordenador entrar ou selecionar uma turma/professor, a simulação dele aparecerá aqui automaticamente.';
+      return;
+    }
+    const items=others.map(item=>{
+      const actor=escapeHtml(item.actor||'Coordenador online');
+      const scopeParts=[];
+      if(item.campusFilter)scopeParts.push('Unidade: <b>'+escapeHtml(item.campusFilter)+'</b>');
+      if(item.statusFilter)scopeParts.push('Situação: <b>'+escapeHtml(item.statusFilter)+'</b>');
+      if(item.searchQuery)scopeParts.push('Busca: <b>"'+escapeHtml(item.searchQuery)+'"</b>');
+      let draftHtml='navegando na tabela';
+      if(item.draftSlotLabel||item.draftProfessorLabel){
+        const badgeColor=item.draftValidationStatus==='bad'?'#b91c1c':item.draftValidationStatus==='warn'?'#b45309':'#15803d';
+        draftHtml='simulando '+(item.draftSlotLabel?'turma <b>'+escapeHtml(item.draftSlotLabel)+'</b>':'')+(item.draftProfessorLabel?' → professor <b>'+escapeHtml(item.draftProfessorLabel)+'</b>':'');
+        if(item.draftValidationSummary){
+          draftHtml+=' <span style="display:inline-block;margin-left:4px;padding:1px 7px;border-radius:999px;background:#fff;border:1px solid '+badgeColor+';color:'+badgeColor+';font-weight:700;font-size:11px;">'+escapeHtml(item.draftValidationSummary)+'</span>';
+        }
+      }
+      const scopeText=scopeParts.length?' ('+scopeParts.join(' · ')+')':'';
+      return '<li style="margin:4px 0;"><b>'+actor+'</b>'+scopeText+': '+draftHtml+'</li>';
+    }).join('');
+    box.innerHTML='<b>Atividade ao vivo ('+totalOnline+' navegador(es) conectado(s)):</b><ul style="margin:6px 0 0 18px;padding:0;">'+items+'</ul>';
+  }
+
+  function buildPresencePayload(){
+    const validation=lastValidation||validate();
+    const status=validation.errors.length?'bad':validation.warnings.length?'warn':'ok';
+    let summary='';
+    if(validation.row||validation.teacher){
+      if(validation.errors.length)summary='Bloqueio: '+validation.errors[0];
+      else if(validation.warnings.length)summary='Alerta: '+validation.warnings[0];
+      else summary='Pronto para confirmar';
+    }
+    return {
+      sessionId,
+      scenarioVersion:scenario.meta.version,
+      actor:clean(elements.responsible?.value)||'Coordenador online',
+      campusFilter:clean(document.getElementById('scenarioAllocationCampus')?.value),
+      statusFilter:clean(document.getElementById('scenarioAllocationStatus')?.value),
+      searchQuery:clean(document.getElementById('scenarioAllocationSearch')?.value),
+      draftSlotLabel:clean(elements.slot?.value),
+      draftProfessorLabel:clean(elements.professor?.value),
+      draftValidationStatus:status,
+      draftValidationSummary:summary,
+    };
+  }
+
+  async function pushPresence(){
+    if(!cloudEnabled||currentScenario!==scenario)return;
+    try{
+      const payload=await apiRequest('/scenario4/presence',{method:'POST',body:JSON.stringify(buildPresencePayload())});
+      if(Array.isArray(payload?.presence)){
+        presenceSessions=payload.presence;
+        renderPresence();
+      }
+    }catch(_){}
+  }
+
+  function schedulePresencePush(){
+    if(!cloudEnabled||currentScenario!==scenario)return;
+    clearTimeout(presenceDebounce);
+    presenceDebounce=setTimeout(()=>pushPresence(),250);
+  }
 
   function restoreBaseline(){
     scenario.assignments=clone(baseline.assignments);
@@ -124,21 +228,24 @@ function createController(options){
 
   function applyCloudState(payload,shouldRepaint=true){
     serverRevision=number(payload?.revision);
+    if(Array.isArray(payload?.presence))presenceSessions=payload.presence;
     lastCloudSync=Date.now();
     replayEvents(payload?.events||[]);
+    renderPresence();
     if(shouldRepaint)repaint();
   }
 
   async function syncFromCloud(shouldRepaint=true){
     if(!cloudEnabled||cloudBusy)return;
-    cloudBusy=true;cloudMessage='Sincronizando alterações compartilhadas...';renderAudit();renderValidation();
+    cloudBusy=true;
     try{
+      await pushPresence();
       const payload=await apiRequest('/scenario4/events?scenarioVersion='+encodeURIComponent(scenario.meta.version));
       const changed=number(payload.revision)!==serverRevision;
       applyCloudState(payload,shouldRepaint&&changed);
-      cloudMessage='Sincronizado com o banco central em '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+'.';
+      cloudMessage='Sincronizado ao vivo às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+'.';
     }catch(error){cloudMessage='Falha de sincronização: '+error.message}
-    finally{cloudBusy=false;renderAudit();renderValidation()}
+    finally{cloudBusy=false;renderAudit();renderValidation();renderPresence()}
   }
 
   async function sendCloudCommand(command,event=null){
@@ -410,7 +517,7 @@ function createController(options){
       const saved=await sendCloudCommand('APPLY',event);
       if(!saved)return;
       elements.slot.value='';elements.professor.value='';elements.reason.value='Alteração manual validada no cenário 4';
-      renderValidation();return;
+      renderValidation();schedulePresencePush();return;
     }
     if(!applyEvent(event))return;
     events.push(event);writeStorage();recompute();refreshOptions();renderAudit();
@@ -421,11 +528,20 @@ function createController(options){
   function selectSlot(slotId){
     const row=(scenario.assignments||[]).find(item=>clean(item.slotId)===clean(slotId));
     if(!row)return;
-    elements.slot.value=slotLabel(row);elements.professor.value='';renderValidation();elements.panel?.scrollIntoView({behavior:'smooth',block:'start'});elements.professor?.focus();
+    elements.slot.value=slotLabel(row);elements.professor.value='';renderValidation();schedulePresencePush();elements.panel?.scrollIntoView({behavior:'smooth',block:'start'});elements.professor?.focus();
   }
 
   function bind(){
-    for(const element of [elements.slot,elements.professor,elements.responsible,elements.reason])if(element)element.addEventListener('input',renderValidation);
+    for(const element of [elements.slot,elements.professor,elements.responsible,elements.reason]){
+      if(element)element.addEventListener('input',()=>{renderValidation();schedulePresencePush()});
+    }
+    for(const filterId of ['scenarioAllocationCampus','scenarioAllocationStatus','scenarioAllocationSearch']){
+      const el=document.getElementById(filterId);
+      if(el){
+        el.addEventListener('change',schedulePresencePush);
+        el.addEventListener('input',schedulePresencePush);
+      }
+    }
     elements.apply?.addEventListener('click',applyCurrent);
     elements.undo?.addEventListener('click',async()=>{if(!events.length)return;if(cloudEnabled){await sendCloudCommand('UNDO');return}events.pop();writeStorage();location.reload()});
     elements.reset?.addEventListener('click',async()=>{if(!events.length)return;const question=cloudEnabled?'Reiniciar todas as alterações manuais ativas do cenário 4 para todos os usuários? O histórico de auditoria será preservado.':'Descartar todas as indicações manuais salvas neste navegador para o cenário 4?';if(!confirm(question))return;if(cloudEnabled){await sendCloudCommand('RESET');return}try{localStorage.removeItem(storageKey)}catch(_){}location.reload()});
@@ -436,8 +552,11 @@ function createController(options){
   function activate(selectedScenario,onChange){
     currentScenario=selectedScenario;repaint=onChange||repaint;
     if(elements.panel)elements.panel.hidden=selectedScenario!==scenario;
-    renderAudit();renderValidation();
-    if(cloudEnabled&&selectedScenario===scenario&&Date.now()-lastCloudSync>number(cloudConfig.syncIntervalMs||15000))syncFromCloud(true);
+    renderAudit();renderValidation();renderPresence();
+    if(cloudEnabled&&selectedScenario===scenario){
+      schedulePresencePush();
+      if(Date.now()-lastCloudSync>number(cloudConfig.syncIntervalMs||3000))syncFromCloud(true);
+    }
   }
 
   function canEdit(selectedScenario,row){return selectedScenario===scenario&&(isUnassigned(row)||isIndicated(row))&&number(row.paidCH)>0&&!isOutside(row)}
@@ -464,8 +583,8 @@ function createController(options){
 
   readStorage();
   for(const event of events)applyEvent(event);
-  recompute();refreshOptions();bind();renderAudit();renderValidation();
-  if(cloudEnabled){syncFromCloud(true);setInterval(()=>{if(currentScenario===scenario)syncFromCloud(true)},Math.max(5000,number(cloudConfig.syncIntervalMs||15000)))}
+  recompute();refreshOptions();bind();renderAudit();renderValidation();renderPresence();
+  if(cloudEnabled){syncFromCloud(true);setInterval(()=>{if(currentScenario===scenario)syncFromCloud(true)},Math.max(3000,number(cloudConfig.syncIntervalMs||3000)))}
 
   return {scenario,activate,canEdit,actionButton,selectSlot,exportScenario,recompute,getEvents:()=>events.slice()};
 }

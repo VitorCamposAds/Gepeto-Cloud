@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -349,7 +349,19 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, result.statusCode, result.payload);
       return;
     }
-    if (url.pathname === '/api/scenario4/presence' && request.method === 'POST') {
+    let latestScreenState = null;
+if (url.pathname === '/api/screen-state' && request.method === 'GET') {
+  sendJson(response, 200, { state: latestScreenState });
+  return;
+}
+if (url.pathname === '/api/screen-state' && request.method === 'POST') {
+  const body = await readJson(request);
+  latestScreenState = Object.assign({}, latestScreenState || {}, body || {}, { serverReceivedAt: Date.now() });
+  sendJson(response, 200, { ok: true, state: latestScreenState });
+  return;
+}
+
+  if (url.pathname === '/api/scenario4/presence' && request.method === 'POST') {
       const sessions = updatePresence(await readJson(request), auth.username);
       sendJson(response, 200, { presence: sessions });
       return;

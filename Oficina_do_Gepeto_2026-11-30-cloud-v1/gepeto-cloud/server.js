@@ -72,6 +72,7 @@ const insertCommand = db.prepare(`
 `);
 
 const liveSessions = new Map();
+let latestScreenState = null;
 
 function prunePresence() {
   const cutoff = Date.now() - PRESENCE_TTL_MS;
@@ -340,6 +341,16 @@ const server = http.createServer(async (request, response) => {
       return;
     }
     if (url.pathname === '/config.js') { serveConfig(response); return; }
+        if (url.pathname === '/api/screen-state' && request.method === 'GET') {
+      sendJson(response, 200, { state: latestScreenState });
+      return;
+    }
+    if (url.pathname === '/api/screen-state' && request.method === 'POST') {
+      const body = await readJson(request);
+      latestScreenState = Object.assign({}, latestScreenState || {}, body || {}, { serverReceivedAt: Date.now() });
+      sendJson(response, 200, { ok: true, state: latestScreenState });
+      return;
+    }
     if (url.pathname === '/api/scenario4/events' && request.method === 'GET') {
       sendJson(response, 200, loadState(normalizeScenarioVersion(url.searchParams.get('scenarioVersion'))));
       return;
@@ -349,17 +360,7 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, result.statusCode, result.payload);
       return;
     }
-    let latestScreenState = null;
-if (url.pathname === '/api/screen-state' && request.method === 'GET') {
-  sendJson(response, 200, { state: latestScreenState });
-  return;
-}
-if (url.pathname === '/api/screen-state' && request.method === 'POST') {
-  const body = await readJson(request);
-  latestScreenState = Object.assign({}, latestScreenState || {}, body || {}, { serverReceivedAt: Date.now() });
-  sendJson(response, 200, { ok: true, state: latestScreenState });
-  return;
-}
+
 
   if (url.pathname === '/api/scenario4/presence' && request.method === 'POST') {
       const sessions = updatePresence(await readJson(request), auth.username);
